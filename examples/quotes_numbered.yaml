@@ -1,0 +1,17 @@
+# Same data, but walking numbered pages (/page/1/, /page/2/, ...) instead of
+# following a link. Stops at the first page with no quotes, or page 10.
+#   scrapekit run examples/quotes_numbered.yaml -o quotes.jsonl
+name: quotes_numbered
+
+items:
+  selector: div.quote
+  fields:
+    text: span.text
+    author: small.author
+    tags: {css: a.tag, all: true, join: ", "}
+
+pagination:
+  url_template: https://quotes.toscrape.com/page/{page}/
+  start: 1
+  end: 10
+  stop_when_empty: true

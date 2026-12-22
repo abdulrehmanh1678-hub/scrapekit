@@ -1,0 +1,3 @@
+# One URL per line. Blank lines and lines starting with # are skipped.
+https://books.toscrape.com/catalogue/the-quiet-compiler_101/index.html
+https://books.toscrape.com/catalogue/night-trains_105/index.html

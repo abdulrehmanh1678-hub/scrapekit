@@ -1,0 +1,35 @@
+# Like books.yaml, but also opens each book's page for its UPC, description
+# and exact stock count. One extra request per book, so keep max_pages low
+# while you experiment.
+#   scrapekit run examples/books_detailed.yaml -o books.db --timestamp
+name: books_detailed
+
+start_urls:
+  - https://books.toscrape.com/catalogue/page-1.html
+
+settings:
+  delay: 1.0
+  max_pages: 3
+
+items:
+  selector: article.product_pod
+  fields:
+    title: {css: "h3 a", attr: title, required: true}
+    price: {css: ".price_color", type: price}
+    url: {css: "h3 a", attr: href, type: url}
+
+follow:
+  field: url
+  fields:
+    upc: "table tr:nth-of-type(1) td"
+    description: "#product_description + p"
+    stock_count:
+      css: .product_main .availability
+      regex: '\((\d+) available\)'
+      type: int
+      default: 0
+
+pagination:
+  next: li.next a
+
+dedupe_on: url

@@ -1,0 +1,14 @@
+# The classic client brief: "here's a list of product URLs, get me the
+# details as a spreadsheet". No item selector, so each page is one record.
+# (The URLs in book_urls.txt match the test fixtures; swap in your own.)
+#   scrapekit run examples/books_from_url_list.yaml -o details.csv
+name: book_details
+
+start_urls_file: book_urls.txt
+
+items:
+  fields:
+    title: {css: .product_main h1, required: true}
+    price: {css: .product_main .price_color, type: price}
+    upc: "table tr:nth-of-type(1) td"
+    availability: .product_main .availability

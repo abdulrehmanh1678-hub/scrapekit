@@ -1,0 +1,31 @@
+# Every book in the catalogue of books.toscrape.com, a public site built for
+# practising web scraping.
+#   scrapekit run examples/books.yaml -o books.csv
+name: books
+
+start_urls:
+  - https://books.toscrape.com/catalogue/page-1.html
+
+settings:
+  delay: 1.0
+  max_pages: 50
+
+items:
+  selector: article.product_pod
+  fields:
+    title: {css: "h3 a", attr: title, required: true}
+    price: {css: ".price_color", type: price}
+    in_stock: {css: ".availability", regex: "In stock", type: bool, default: false}
+    rating:
+      css: p.star-rating
+      attr: class
+      regex: 'star-rating (\w+)'
+      map: {One: 1, Two: 2, Three: 3, Four: 4, Five: 5}
+      type: int
+    url: {css: "h3 a", attr: href, type: url}
+    image: {css: img, attr: src, type: url}
+
+pagination:
+  next: li.next a
+
+dedupe_on: url

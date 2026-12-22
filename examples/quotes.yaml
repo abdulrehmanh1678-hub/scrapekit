@@ -1,0 +1,17 @@
+# Quotes, authors and tags from quotes.toscrape.com, following "Next".
+#   scrapekit run examples/quotes.yaml -o quotes.json
+name: quotes
+
+start_urls:
+  - https://quotes.toscrape.com/
+
+items:
+  selector: div.quote
+  fields:
+    text: {css: span.text, regex: '^[“"]?(.*?)[”"]?$'}   # strip the curly quotes
+    author: small.author
+    author_url: {css: 'a[href^="/author/"]', attr: href, type: url}
+    tags: {css: a.tag, all: true}
+
+pagination:
+  next: li.next a
