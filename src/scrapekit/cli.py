@@ -20,7 +20,7 @@ from scrapekit.scraper import Scraper
 
 log = logging.getLogger("scrapekit")
 
-EXIT_OK, EXIT_RUN_FAILED, EXIT_CONFIG = 0, 1, 2
+EXIT_OK, EXIT_RUN_FAILED, EXIT_CONFIG, EXIT_INTERRUPTED = 0, 1, 2, 130
 
 TEMPLATE = """\
 # scrapekit config. Run with:  scrapekit run {name}.yaml -o {name}.csv
@@ -124,7 +124,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_CONFIG
     except KeyboardInterrupt:
         print("interrupted", file=sys.stderr)
-        return 130
+        return EXIT_INTERRUPTED
 
 
 # -- commands ----------------------------------------------------------------
@@ -157,15 +157,27 @@ def cmd_run(args: argparse.Namespace) -> int:
         stamp = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
         records = ({**r, "scraped_at": stamp} for r in records)
 
-    with exporter:
+    try:
         exporter.write_all(records)
-
+    except BaseException as exc:
+        left = exporter.abandon()
+        if left:
+            print(f"scrapekit: {exporter.count} items so far are in {left}", file=sys.stderr)
+        if not isinstance(exc, KeyboardInterrupt):
+            raise
+        print("interrupted", file=sys.stderr)
+        return EXIT_INTERRUPTED
     stats = scraper.stats
+    if stats.items == 0 and stats.errors:
+        exporter.abandon()
+        for problem in stats.errors[:3]:
+            print(f"error: {problem}", file=sys.stderr)
+        print(f"scrapekit: nothing scraped, {args.output} is as it was", file=sys.stderr)
+        return EXIT_RUN_FAILED
+    exporter.close()
     summary = ", ".join(f"{k}={v}" for k, v in stats.as_dict().items())
     where = "stdout" if args.output == "-" else args.output
     print(f"scrapekit: {exporter.count} items -> {where} ({summary})", file=sys.stderr)
-    if stats.items == 0 and stats.errors:
-        return EXIT_RUN_FAILED
     return EXIT_OK
 
 

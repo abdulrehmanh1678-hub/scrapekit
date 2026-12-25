@@ -178,8 +178,11 @@ scrapekit new NAME [--dir DIR]
   `Â£` for `£`. Text that Excel would run as a formula, such as `=HYPERLINK(...)`, gets a `'` in
   front, since anybody can put that on a page. `--raw-csv` writes the plain text instead, for
   another program to read.
+- A file is written as `out.csv.partial` and takes the place of `out.csv` when the run is over. A run
+  that fails leaves yesterday's file as it was, and one that you stop keeps what it had so far in
+  the partial file.
 - SQLite appends to the table and adds new columns when your config grows.
-  `--replace` starts the table fresh.
+  `--replace` starts the table fresh, once the new rows are complete.
 - `--timestamp` adds a `scraped_at` column (UTC, ISO 8601).
 - `file://` URLs work everywhere, so you can develop selectors against a saved page.
 - Exit codes: `0` success, `1` nothing could be scraped, `2` bad config or arguments.

@@ -192,3 +192,49 @@ def test_sqlite_needs_a_file():
 def test_unknown_format():
     with pytest.raises(ValueError, match="unknown format"):
         open_exporter("x.csv", ["a"], fmt="xml")
+
+
+def crash(path, items, **options):
+    """A run that gets these items and then dies."""
+    with open_exporter(path, list(items[0]), **options) as out:
+        out.write_all(items)
+        raise RuntimeError("the site went away")
+
+
+@pytest.mark.parametrize("name", ["out.csv", "out.json", "out.jsonl"])
+def test_a_run_that_fails_leaves_the_last_good_file_alone(tmp_path, name):
+    path, partial = tmp_path / name, tmp_path / f"{name}.partial"
+    with open_exporter(path, ["a"]) as out:
+        out.write({"a": "yesterday"})
+    good = path.read_bytes()
+
+    with pytest.raises(RuntimeError):
+        crash(path, [{"a": "today"}])
+    assert path.read_bytes() == good
+    assert "today" in partial.read_text(encoding="utf-8")
+    if name == "out.json":
+        assert json.loads(partial.read_text(encoding="utf-8")) == [{"a": "today"}]
+
+    with open_exporter(path, ["a"]) as out:
+        out.write({"a": "tomorrow"})
+    assert "tomorrow" in path.read_text(encoding="utf-8")
+    assert [p.name for p in tmp_path.iterdir()] == [name]
+
+
+def test_replacing_a_table_only_happens_when_the_run_is_over(tmp_path):
+    db = tmp_path / "prices.db"
+    with open_exporter(db, ["a"]) as out:
+        out.write({"a": "yesterday"})
+    with pytest.raises(RuntimeError):
+        crash(db, [{"a": "today", "b": 1}] * 600, replace=True)
+    assert query(db, "SELECT * FROM items") == [("yesterday",)]
+    with open_exporter(db, ["a", "b"], replace=True) as out:
+        out.write({"a": "today"})
+    assert query(db, "SELECT * FROM items") == [("today", None)]
+
+
+def test_appending_keeps_what_came_in_before_a_failure(tmp_path):
+    db = tmp_path / "prices.db"
+    with pytest.raises(RuntimeError):
+        crash(db, [{"a": 1}])
+    assert query(db, "SELECT * FROM items") == [(1,)]

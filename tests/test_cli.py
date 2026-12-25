@@ -7,7 +7,7 @@ import json
 import pytest
 
 from scrapekit import __version__
-from scrapekit.cli import EXIT_CONFIG, EXIT_OK, EXIT_RUN_FAILED, main
+from scrapekit.cli import EXIT_CONFIG, EXIT_INTERRUPTED, EXIT_OK, EXIT_RUN_FAILED, main
 from tests.conftest import EXAMPLES, FIXTURES, query
 
 
@@ -105,7 +105,7 @@ def test_run_bad_output_extension(offline, tmp_path, capsys):
     assert "cannot tell the format" in capsys.readouterr().err
 
 
-def test_run_fails_when_nothing_scraped(offline, tmp_path):
+def test_run_fails_when_nothing_scraped(offline, tmp_path, capsys):
     cfg = tmp_path / "dead.yaml"
     cfg.write_text(
         "start_urls: [https://books.toscrape.com/nope.html]\n"
@@ -113,6 +113,29 @@ def test_run_fails_when_nothing_scraped(offline, tmp_path):
         "items: {fields: {t: h1}}\n"
     )
     assert main(["run", str(cfg), "-q"]) == EXIT_RUN_FAILED
+    out = tmp_path / "out.csv"
+    out.write_text("yesterday")
+    capsys.readouterr()
+    assert main(["run", str(cfg), "-q", "-o", str(out)]) == EXIT_RUN_FAILED
+    assert out.read_text() == "yesterday"
+    assert list(tmp_path.glob("*.partial")) == []
+    says = capsys.readouterr().err
+    assert "HTTP 404" in says
+    assert "out.csv is as it was" in says
+
+
+def test_what_came_in_before_ctrl_c_is_kept(offline, tmp_path, capsys, monkeypatch):
+    def run(self):
+        yield {"title": "one"}
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("scrapekit.cli.Scraper.run", run)
+    out = tmp_path / "books.csv"
+    code = main(["run", str(EXAMPLES / "books.yaml"), "-o", str(out)])
+    assert code == EXIT_INTERRUPTED
+    assert "1 items so far are in" in capsys.readouterr().err
+    assert not out.exists()
+    assert "one" in (tmp_path / "books.csv.partial").read_text(encoding="utf-8")
 
 
 def test_config_errors_exit_2(tmp_path, capsys):

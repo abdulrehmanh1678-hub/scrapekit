@@ -40,17 +40,30 @@ class Exporter(ABC):
         return self.count
 
     def close(self) -> None:  # noqa: B027 - optional hook
-        pass
+        """Finish the output and put it in place."""
+
+    def abandon(self) -> Path | None:
+        """Stop after a failure. Returns where the items so far are, if not in the output itself."""
+        self.close()
+        return None
 
     def __enter__(self) -> Exporter:
         return self
 
-    def __exit__(self, *exc: object) -> None:
-        self.close()
+    def __exit__(self, kind: object, *exc: object) -> None:
+        if kind is None:
+            self.close()
+        else:
+            self.abandon()
 
 
 class _StreamExporter(Exporter):
-    """Shared plumbing for text formats that write to a file or stdout."""
+    """Shared plumbing for text formats that write to a file or stdout.
+
+    A file is written next to its final place as ``name.partial`` and moved there when the run is
+    over. So a run that fails half-way leaves the file of the last good run alone, and whoever
+    reads the file never meets half of it.
+    """
 
     def __init__(self, target: str | Path | IO[str], fieldnames: Sequence[str]) -> None:
         super().__init__(fieldnames)
@@ -59,18 +72,35 @@ class _StreamExporter(Exporter):
                 self._fh: IO[str] = sys.stdout
                 self._owns = False
             else:
-                path = Path(target)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                self._fh = path.open("w", encoding="utf-8", newline="")
+                self._path = Path(target)
+                self._partial = self._path.with_name(self._path.name + ".partial")
+                self._path.parent.mkdir(parents=True, exist_ok=True)
+                self._fh = self._partial.open("w", encoding="utf-8", newline="")
                 self._owns = True
         else:
             self._fh = target
             self._owns = False
 
+    def _finish(self) -> None:
+        """Write what comes after the last item."""
+
     def close(self) -> None:
+        self._finish()
         self._fh.flush()
         if self._owns:
             self._fh.close()
+            self._partial.replace(self._path)
+
+    def abandon(self) -> Path | None:
+        self._finish()
+        self._fh.flush()
+        if not self._owns:
+            return None
+        self._fh.close()
+        if self.count:
+            return self._partial
+        self._partial.unlink()
+        return None
 
 
 class CSVExporter(_StreamExporter):
@@ -115,9 +145,8 @@ class JSONExporter(_StreamExporter):
         self._fh.write(json.dumps(item, ensure_ascii=False, default=str))
         self.count += 1
 
-    def close(self) -> None:
+    def _finish(self) -> None:
         self._fh.write("\n]\n" if self.count else "[]\n")
-        super().close()
 
 
 class SQLiteExporter(Exporter):
@@ -125,7 +154,7 @@ class SQLiteExporter(Exporter):
 
     Appending makes repeated runs build a history, which is exactly what a
     price tracker or listings monitor needs. Pass ``replace=True`` to start
-    the table fresh instead.
+    the table fresh instead. The old rows are only gone once the run is over.
     """
 
     def __init__(
@@ -139,9 +168,11 @@ class SQLiteExporter(Exporter):
         super().__init__(fieldnames)
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.table = table
+        self.replace, self._path = replace, Path(path)
         self._conn = sqlite3.connect(str(path))
         quoted = _ident(table)
         if replace:
+            self._conn.execute("BEGIN")  # one transaction from here to close()
             self._conn.execute(f"DROP TABLE IF EXISTS {quoted}")
         cols = ", ".join(f"{_ident(c)}" for c in self.fieldnames)
         self._conn.execute(f"CREATE TABLE IF NOT EXISTS {quoted} ({cols})")
@@ -155,12 +186,18 @@ class SQLiteExporter(Exporter):
     def write(self, item: dict[str, Any]) -> None:
         self._conn.execute(self._insert, [_sql_value(item.get(c)) for c in self.fieldnames])
         self.count += 1
-        if self.count % 500 == 0:
+        if self.count % 500 == 0 and not self.replace:
             self._conn.commit()
 
     def close(self) -> None:
         self._conn.commit()
         self._conn.close()
+
+    def abandon(self) -> Path | None:
+        if self.replace:
+            self._conn.rollback()
+        self.close()
+        return self._path if self.count and not self.replace else None
 
 
 def detect_format(path: str | Path) -> str:
