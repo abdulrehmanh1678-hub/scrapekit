@@ -12,16 +12,17 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from urllib.request import url2pathname
-from urllib.robotparser import RobotFileParser
 
 import requests
 
 from scrapekit.config import Settings
+from scrapekit.robots import Robots
 
 log = logging.getLogger(__name__)
 
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 MAX_RETRY_AFTER = 120.0
+OFF_LIMITS = "User-agent: *\nDisallow: /"
 
 
 class FetchError(Exception):
@@ -70,7 +71,7 @@ class Fetcher:
         self._sleep = sleep or time.sleep
         self._clock = clock or time.monotonic
         self._last_request: dict[str, float] = {}
-        self._robots: dict[str, RobotFileParser | None] = {}
+        self._robots: dict[str, Robots] = {}
         self._robots_unreadable: set[str] = set()
         self.stats: Counter[str] = Counter()
 
@@ -130,53 +131,46 @@ class Fetcher:
 
     def allowed(self, url: str) -> bool:
         """Does robots.txt allow our user agent to fetch ``url``?"""
-        parser = self._robots_for(url)
-        if parser is None:
-            return True
-        return parser.can_fetch(self.settings.user_agent, url)
+        return self._robots_for(url).allows(url)
 
     def delay_for(self, url: str) -> float:
         """Seconds to wait between requests to this URL's host."""
         delay = self.settings.delay
         if self.settings.respect_robots:
-            parser = self._robots.get(_origin(url))
-            if parser is not None:
-                crawl_delay = parser.crawl_delay(self.settings.user_agent)
-                if crawl_delay:
-                    delay = max(delay, float(crawl_delay))
+            robots = self._robots.get(_origin(url))
+            if robots is not None and robots.crawl_delay is not None:
+                delay = max(delay, robots.crawl_delay)
         return delay
 
     # -- internals --------------------------------------------------------
 
-    def _robots_for(self, url: str) -> RobotFileParser | None:
+    def _robots_for(self, url: str) -> Robots:
         origin = _origin(url)
         if origin in self._robots:
             return self._robots[origin]
 
         robots_url = f"{origin}/robots.txt"
-        parser = RobotFileParser(robots_url)
+        text = ""  # allows everything
         try:
             self._throttle(robots_url)
             response = self.session.get(robots_url, timeout=self.settings.timeout)
         except (requests.ConnectionError, requests.Timeout) as exc:
             # Can't tell what the site wants, so assume the cautious answer.
             log.warning("could not read %s (%s); treating site as disallowed", robots_url, exc)
-            parser.disallow_all = True
+            text = OFF_LIMITS
             self._robots_unreadable.add(origin)
         else:
             status = response.status_code
             if status in (401, 403):
-                parser.disallow_all = True
-            elif 400 <= status < 500:
-                parser.allow_all = True
+                text = OFF_LIMITS
             elif status >= 500:
                 log.warning("%s returned %d; treating site as disallowed", robots_url, status)
-                parser.disallow_all = True
+                text = OFF_LIMITS
                 self._robots_unreadable.add(origin)
-            else:
-                parser.parse(response.text.splitlines())
-        self._robots[origin] = parser
-        return parser
+            elif status < 400:
+                text = response.content.decode("utf-8", errors="replace")
+        robots = self._robots[origin] = Robots(text, self.settings.user_agent)
+        return robots
 
     def _throttle(self, url: str) -> None:
         host = urlsplit(url).netloc.lower()
