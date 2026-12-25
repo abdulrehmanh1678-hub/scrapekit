@@ -170,6 +170,41 @@ def test_url_template_pagination_stops_on_empty_page(make_fetcher, sites):
     assert "https://quotes.toscrape.com/page/4/" not in sites.urls
 
 
+def numbered(make_fetcher, answers, **pagination):
+    config = parse_config(
+        {
+            "settings": {"delay": 0, "respect_robots": False},
+            "items": {"selector": "li", "fields": {"n": {}}},
+            "pagination": {"url_template": "https://a.example/{page}", **pagination},
+        }
+    )
+    scraper = Scraper(config, make_fetcher(ScriptedAdapter(answers), config.settings))
+    return [item["n"] for item in scraper.run()], scraper.stats
+
+
+def page(n):
+    return (200, f"<li>{n}</li>", None)
+
+
+GONE = (404, "", None)
+
+
+def test_one_bad_page_does_not_end_the_run(make_fetcher):
+    answers = [page(1), GONE, page(3), GONE, GONE, page(6)]
+    found, stats = numbered(make_fetcher, answers, end=6)
+    assert (found, stats.pages, len(stats.errors)) == (["1", "3", "6"], 3, 3)
+
+
+def test_three_in_a_row_do(make_fetcher):
+    found, stats = numbered(make_fetcher, [page(1), GONE, GONE, GONE, page(5)], end=100)
+    assert (found, len(stats.errors)) == (["1"], 3)
+
+
+def test_without_an_end_a_missing_page_is_the_end(make_fetcher):
+    found, stats = numbered(make_fetcher, [page(1), GONE, page(3)])
+    assert (found, len(stats.errors)) == (["1"], 1)
+
+
 def test_url_template_respects_end(make_fetcher, sites):
     config = parse_config(
         {

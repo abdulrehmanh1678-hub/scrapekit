@@ -16,6 +16,8 @@ from scrapekit.fetcher import Fetcher, FetchError, Page, RobotsDisallowed
 
 log = logging.getLogger(__name__)
 
+MISSES = 3  # numbered pages in a row that may fail before the site counts as gone
+
 
 @dataclass
 class RunStats:
@@ -94,6 +96,7 @@ class Scraper:
         page_number = pagination.start if pagination else 1
         max_pages = self.config.settings.max_pages
         next_url: str | None = url
+        missed = 0
 
         while next_url:
             if max_pages is not None and self.stats.pages >= max_pages:
@@ -106,7 +109,15 @@ class Scraper:
 
             page = self._fetch(next_url)
             if page is None:
+                # Numbered pages with a known end don't need this one to find the next.
+                missed += 1
+                known = pagination and pagination.url_template and pagination.end is not None
+                if known and missed < MISSES:
+                    next_url = self._numbered(page_number + 1)
+                    page_number += 1
+                    continue
                 return
+            missed = 0
             self.stats.pages += 1
             seen.add(page.url)  # after redirects
             soup = parse_html(page.content, self.config.settings.parser, page.encoding)
@@ -126,14 +137,19 @@ class Scraper:
             return urljoin(current, str(href)) if href else None
 
         # url_template mode
-        if pagination.end is not None and page_number >= pagination.end:
-            return None
         selector = self.config.item_selector
         if pagination.stop_when_empty and selector and not soup.select_one(selector):
             log.info("no items on %s, stopping pagination", current)
             return None
+        return self._numbered(page_number + 1)
+
+    def _numbered(self, number: int) -> str | None:
+        pagination = self.config.pagination
+        assert pagination is not None
         assert pagination.url_template is not None
-        return pagination.url_template.format(page=page_number + 1)
+        if pagination.end is not None and number > pagination.end:
+            return None
+        return pagination.url_template.format(page=number)
 
     def _fetch(self, url: str) -> Page | None:
         try:
