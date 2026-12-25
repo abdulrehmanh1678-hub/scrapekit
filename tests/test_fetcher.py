@@ -121,11 +121,64 @@ def test_retry_after_header_is_honoured(make_fetcher, clock):
     assert clock.sleeps == [7.0]
 
 
-def test_retry_after_is_capped(make_fetcher, clock):
-    adapter = ScriptedAdapter([(429, "", {"Retry-After": "99999"}), PAGE])
+def test_a_site_that_asks_for_a_long_rest_gets_it(make_fetcher, clock):
+    adapter = ScriptedAdapter([(429, "", {"Retry-After": "600"}), PAGE, PAGE])
     fetcher = make_fetcher(adapter, Settings(delay=0, respect_robots=False))
-    fetcher.get("https://site.example/")
-    assert clock.sleeps == [120.0]
+    with pytest.raises(FetchError, match="come back in 600 s"):
+        fetcher.get("https://site.example/1")
+    with pytest.raises(FetchError, match="asked for more time"):
+        fetcher.get("https://site.example/2")
+    assert (len(adapter.requests), clock.sleeps) == (1, [])
+    assert fetcher.get("https://other.example/").status == 200
+    clock.sleep(600)
+    assert fetcher.get("https://site.example/2").status == 200
+
+
+def redirect(target, status=302):
+    return (status, "", {"Location": target})
+
+
+def test_a_redirect_waits_its_turn_and_gives_the_final_address(make_fetcher, clock):
+    adapter = ScriptedAdapter([redirect("/new", 301), redirect("https://b.example/x"), PAGE])
+    fetcher = make_fetcher(adapter, Settings(delay=2, respect_robots=False))
+    assert fetcher.get("https://a.example/old").url == "https://b.example/x"
+    assert [r.url for r in adapter.requests] == [
+        "https://a.example/old",
+        "https://a.example/new",
+        "https://b.example/x",
+    ]
+    assert clock.sleeps == [2.0]  # between the two requests to a.example
+    assert fetcher.stats["pages"] == 1
+
+
+def test_a_redirect_does_not_get_round_robots_txt(make_fetcher):
+    rules = (200, "User-agent: *\nDisallow: /private", None)
+    adapter = ScriptedAdapter([rules, redirect("/private/list")])
+    with pytest.raises(RobotsDisallowed, match="/private/list"):
+        make_fetcher(adapter, Settings(delay=0)).get("https://a.example/list")
+    adapter = ScriptedAdapter([(404, "", None), redirect("https://b.example/private"), rules])
+    with pytest.raises(RobotsDisallowed, match=r"b\.example"):
+        make_fetcher(adapter, Settings(delay=0)).get("https://a.example/list")
+
+
+def test_a_login_stays_with_the_site_it_is_for(make_fetcher):
+    adapter = ScriptedAdapter([redirect("/in"), redirect("https://b.example/"), PAGE])
+    login = {"Authorization": "Bearer mine", "Cookie": "id=mine", "Accept-Language": "en"}
+    fetcher = make_fetcher(adapter, Settings(delay=0, respect_robots=False, headers=login))
+    fetcher.get("https://a.example/")
+    sent = [(r.headers.get("Authorization"), r.headers.get("Cookie")) for r in adapter.requests]
+    assert sent == [("Bearer mine", "id=mine")] * 2 + [(None, None)]
+    assert adapter.requests[-1].headers["Accept-Language"] == "en"
+
+
+@pytest.mark.parametrize(
+    ("target", "says"), [("/again", "more than 10 times"), ("file:///etc/passwd", "no web address")]
+)
+def test_redirects_that_lead_nowhere(make_fetcher, target, says):
+    adapter = ScriptedAdapter([redirect(target)] * 20)
+    with pytest.raises(FetchError, match=says):
+        make_fetcher(adapter, Settings(delay=0, respect_robots=False)).get("https://a.example/")
+    assert len(adapter.requests) <= 11
 
 
 def test_connection_errors_are_retried(make_fetcher, clock):

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 from urllib.request import url2pathname
 
 import requests
@@ -21,7 +21,8 @@ from scrapekit.robots import Robots
 log = logging.getLogger(__name__)
 
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
-MAX_RETRY_AFTER = 120.0
+MAX_RETRY_AFTER = 120.0  # a site that asks for more than this is left alone, not asked again sooner
+MAX_REDIRECTS = 10
 OFF_LIMITS = "User-agent: *\nDisallow: /"
 
 
@@ -49,7 +50,10 @@ class Fetcher:
     * Checks ``robots.txt`` once per site and honours ``Crawl-delay``.
     * Waits at least ``settings.delay`` seconds between requests to one host.
     * Retries connection errors and 429/5xx responses with exponential
-      backoff, honouring ``Retry-After``.
+      backoff, honouring ``Retry-After``. A site that asks for more than two
+      minutes is left alone until then.
+    * Follows redirects one step at a time, so robots.txt and the delay count
+      for each address on the way.
     * Reads ``file://`` URLs from disk, handy for developing selectors
       against saved pages.
 
@@ -71,6 +75,7 @@ class Fetcher:
         self._sleep = sleep or time.sleep
         self._clock = clock or time.monotonic
         self._last_request: dict[str, float] = {}
+        self._closed_until: dict[str, float] = {}
         self._robots: dict[str, Robots] = {}
         self._robots_unreadable: set[str] = set()
         self.stats: Counter[str] = Counter()
@@ -81,6 +86,24 @@ class Fetcher:
         """Fetch ``url`` or raise :class:`FetchError` / :class:`RobotsDisallowed`."""
         if url.startswith("file://"):
             return self._read_file(url)
+        asked = url
+        for _ in range(MAX_REDIRECTS + 1):
+            # A redirect is a new address with rules of its own: each step has to be allowed, and
+            # waits for its turn at the host it leads to.
+            page = self._get_one(url, secrets=_host(url) == _host(asked))
+            if isinstance(page, Page):
+                return page
+            url = page
+        raise FetchError(f"{asked} was redirected more than {MAX_REDIRECTS} times")
+
+    def _get_one(self, url: str, secrets: bool) -> Page | str:
+        """The page at ``url``, or the address that it redirects to.
+
+        ``secrets`` says whether to send the login headers of the config, which are meant for the
+        site that was asked and not for wherever it sends us.
+        """
+        if self._clock() < self._closed_until.get(_host(url), 0):
+            raise FetchError(f"skipped {url}: the site asked for more time")
         if self.settings.respect_robots and not self.allowed(url):
             self.stats["robots_blocked"] += 1
             if _origin(url) in self._robots_unreadable:
@@ -96,10 +119,21 @@ class Fetcher:
             self._throttle(url)
             response = None
             try:
-                response = self.session.get(url, timeout=self.settings.timeout)
+                response = self.session.get(
+                    url,
+                    timeout=self.settings.timeout,
+                    allow_redirects=False,
+                    headers=None if secrets else {"Authorization": None, "Cookie": None},
+                )
             except (requests.ConnectionError, requests.Timeout) as exc:
                 last_problem = f"{type(exc).__name__}: {exc}"
             else:
+                if response.is_redirect:
+                    target = urljoin(url, response.headers["Location"])
+                    if urlsplit(target).scheme not in ("http", "https"):
+                        raise FetchError(f"{url} redirects to {target}, which is no web address")
+                    log.debug("%s redirects to %s", url, target)
+                    return target
                 if response.status_code not in RETRY_STATUSES:
                     if response.status_code >= 400:
                         self.stats["http_errors"] += 1
@@ -112,6 +146,11 @@ class Fetcher:
                         encoding=_declared_encoding(response),
                     )
                 last_problem = f"HTTP {response.status_code}"
+                rest = _retry_after_seconds(response.headers.get("Retry-After")) or 0
+                if rest > MAX_RETRY_AFTER:
+                    self._closed_until[_host(url)] = self._clock() + rest
+                    self.stats["failures"] += 1
+                    raise FetchError(f"{last_problem} for {url}, come back in {rest:.0f} s")
 
             if attempt < retries:
                 wait = self._backoff(attempt, response)
@@ -173,7 +212,7 @@ class Fetcher:
         return robots
 
     def _throttle(self, url: str) -> None:
-        host = urlsplit(url).netloc.lower()
+        host = _host(url)
         delay = self.delay_for(url)
         last = self._last_request.get(host)
         if last is not None:
@@ -187,7 +226,7 @@ class Fetcher:
         if response is not None:
             retry_after = _retry_after_seconds(response.headers.get("Retry-After"))
             if retry_after is not None:
-                wait = max(wait, min(retry_after, MAX_RETRY_AFTER))
+                wait = max(wait, retry_after)
         return wait
 
     def _read_file(self, url: str) -> Page:
@@ -198,6 +237,10 @@ class Fetcher:
             raise FetchError(f"cannot read {path}: {exc.strerror}") from exc
         self.stats["pages"] += 1
         return Page(url=url, content=content)
+
+
+def _host(url: str) -> str:
+    return urlsplit(url).netloc.lower()
 
 
 def _origin(url: str) -> str:
