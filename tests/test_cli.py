@@ -22,7 +22,7 @@ def test_run_books_to_csv(offline, tmp_path, capsys):
     out = tmp_path / "books.csv"
     code = main(["run", str(EXAMPLES / "books.yaml"), "-o", str(out), "-q"])
     assert code == EXIT_OK
-    rows = list(csv.DictReader(io.StringIO(out.read_text(encoding="utf-8"))))
+    rows = list(csv.DictReader(io.StringIO(out.read_text(encoding="utf-8-sig"))))
     assert len(rows) == 5  # dedupe_on: url removes the repeat on page 2
     first = rows[0]
     assert first["title"] == "The Quiet Compiler"

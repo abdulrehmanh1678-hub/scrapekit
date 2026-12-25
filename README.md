@@ -40,7 +40,7 @@ what you collect is a one-line edit, and a non-programmer can read the job.
 - **Handles the boring parts.** "Next" links or numbered pages, detail-page
   follow-ups, de-duplication, required fields, loop detection, page and item
   limits, proper character encoding (`£` stays `£`).
-- **Exports that clients can open.** CSV (Excel-friendly), JSON, JSON Lines,
+- **Exports that clients can open.** CSV that Excel shows as it should, JSON, JSON Lines,
   or SQLite. SQLite runs *append*, so a scheduled job builds a history.
 - **Validated up front.** A typo in a config fails in milliseconds with a
   message that names the key, before a single request is sent.
@@ -165,7 +165,7 @@ A price with one separator and three digits after it is read as thousands, so `"
 
 ```text
 scrapekit run CONFIG [-o OUT] [-f csv|json|jsonl|sqlite] [--table NAME] [--replace]
-                     [--timestamp] [--max-pages N] [--max-items N] [--delay S]
+                     [--raw-csv] [--timestamp] [--max-pages N] [--max-items N] [--delay S]
                      [--user-agent UA] [-v|-q]
 scrapekit check CONFIG
 scrapekit preview URL [--items CSS] [--field NAME=CSS[@ATTR]]... [--limit N]
@@ -174,6 +174,10 @@ scrapekit new NAME [--dir DIR]
 
 - The output format follows the extension: `.csv`, `.json`, `.jsonl`/`.ndjson`,
   `.db`/`.sqlite`. `-o -` (the default) prints JSON Lines.
+- A CSV file is made to be opened in Excel. It starts with a byte order mark, or Excel would show
+  `Â£` for `£`. Text that Excel would run as a formula, such as `=HYPERLINK(...)`, gets a `'` in
+  front, since anybody can put that on a page. `--raw-csv` writes the plain text instead, for
+  another program to read.
 - SQLite appends to the table and adds new columns when your config grows.
   `--replace` starts the table fresh.
 - `--timestamp` adds a `scraped_at` column (UTC, ISO 8601).

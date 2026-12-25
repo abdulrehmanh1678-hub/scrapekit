@@ -71,6 +71,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="SQLite: replace the table instead of appending",
     )
     run.add_argument(
+        "--raw-csv",
+        action="store_true",
+        help="CSV: exactly the scraped text, without what makes it safe to open in Excel",
+    )
+    run.add_argument(
         "--timestamp",
         action="store_true",
         help="add a scraped_at column (UTC), useful for tracking changes over time",
@@ -141,6 +146,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             fmt=args.format,
             table=args.table or config.name,
             replace=args.replace,
+            raw_csv=args.raw_csv,
         )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)

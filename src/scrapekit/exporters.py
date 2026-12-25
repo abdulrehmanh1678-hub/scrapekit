@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import sqlite3
 import sys
 from abc import ABC, abstractmethod
@@ -73,15 +74,28 @@ class _StreamExporter(Exporter):
 
 
 class CSVExporter(_StreamExporter):
-    """CSV with a header row. Lists are joined with ``; ``, dicts become JSON."""
+    """CSV with a header row. Lists are joined with ``; ``, dicts become JSON.
 
-    def __init__(self, target: str | Path | IO[str], fieldnames: Sequence[str]) -> None:
+    It is made to be opened in a spreadsheet. A file starts with a byte order mark, or Excel shows
+    ``Â£`` for ``£``. And text that a spreadsheet would run as a formula gets a ``'`` in front,
+    because the text comes from somebody else's page. ``raw=True`` leaves both out.
+    """
+
+    def __init__(
+        self, target: str | Path | IO[str], fieldnames: Sequence[str], *, raw: bool = False
+    ) -> None:
         super().__init__(target, fieldnames)
+        self.raw = raw
+        if self._owns and not raw:
+            self._fh.write("\ufeff")
         self._writer = csv.DictWriter(self._fh, fieldnames=self.fieldnames, extrasaction="ignore")
         self._writer.writeheader()
 
     def write(self, item: dict[str, Any]) -> None:
-        self._writer.writerow({k: _cell(item.get(k)) for k in self.fieldnames})
+        cells = {k: _cell(item.get(k)) for k in self.fieldnames}
+        if not self.raw:
+            cells = {k: f"'{v}" if _is_formula(v) else v for k, v in cells.items()}
+        self._writer.writerow(cells)
         self.count += 1
 
 
@@ -169,11 +183,12 @@ def open_exporter(
     fmt: str | None = None,
     table: str = "items",
     replace: bool = False,
+    raw_csv: bool = False,
 ) -> Exporter:
     """Create the right exporter for ``path``."""
     fmt = fmt or detect_format(path)
     if fmt == "csv":
-        return CSVExporter(path, fieldnames)
+        return CSVExporter(path, fieldnames, raw=raw_csv)
     if fmt == "json":
         return JSONExporter(path, fieldnames)
     if fmt == "jsonl":
@@ -195,6 +210,15 @@ def _cell(value: Any) -> Any:
     if isinstance(value, dict):
         return json.dumps(value, ensure_ascii=False)
     return value
+
+
+# "+92 300 1234567" and "-20%" start with a sign too, and are no formulas. "- Free returns" isn't
+# one either, but Excel takes it for one and shows #NAME?.
+_FORMULA = re.compile(r"[=@\t\r]|[+-](?![\s\d().,/%-]*$)")
+
+
+def _is_formula(value: Any) -> bool:
+    return isinstance(value, str) and _FORMULA.match(value) is not None
 
 
 def _sql_value(value: Any) -> Any:
