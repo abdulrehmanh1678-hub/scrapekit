@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from scrapekit.config import parse_field
-from scrapekit.extract import extract_field, extract_items, parse_html, parse_price
+from scrapekit.extract import convert, extract_field, extract_items, parse_html, parse_price
 
 HTML = """
 <html><body>
@@ -140,10 +140,46 @@ def test_bytes_honour_meta_charset():
         ("-3.5", -3.5),
         (42, 42.0),
         ("Price: USD 19.99 incl. VAT", 19.99),
+        ("1.299 €", 1299.0),
+        ("Rp 15.000", 15000.0),
+        ("0.125", 0.125),
+        ("1 299,50 €", 1299.5),
+        ("1\u202f299,50\u00a0€", 1299.5),
+        ("5 299 kr", 5299.0),
+        ("1'299.00 CHF", 1299.0),
+        ("1 234 567", 1234567.0),
+        ("₹1,23,456.00", 123456.0),
+        ("₹1,23,456", 123456.0),
+        ("1.234.567,89", 1234567.89),
+        ("5,- €", 5.0),
+        ("12 3456", 12.0),
+        ("\u22123.50", -3.5),
+        ("SKU-12", 12.0),
+        ("£5-£10", 5.0),
+        ("£5.", 5.0),
     ],
 )
 def test_parse_price(raw, expected):
     assert parse_price(raw) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("1,024 results", 1024),
+        ("1.024 Ergebnisse", 1024),
+        ("4.5 stars", 4),
+        ("3.0", 3),
+        ("Page 2 of 10", 2),
+        ("20-30 left", 20),
+        ("-7", -7),
+        ("(12)", 12),
+        ("9780306406157000001", 9780306406157000001),
+        ("none", None),
+    ],
+)
+def test_int_takes_the_first_number(raw, expected):
+    assert convert(raw, field({"css": "x", "type": "int"})) == expected
 
 
 def test_parse_price_rejects_text():

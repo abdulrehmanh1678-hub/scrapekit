@@ -117,10 +117,7 @@ def _to_type(value: Any, ftype: str, base_url: str) -> Any:
             return int(value)
         if isinstance(value, (int, float)):
             return int(value)
-        digits = re.sub(r"[^\d\-]", "", str(value))
-        if not digits or digits == "-":
-            raise ValueError("no digits")
-        return int(digits)
+        return int(_first_number(str(value)).partition(".")[0])
     if ftype == "float":
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             return float(value)
@@ -137,30 +134,42 @@ def _to_type(value: Any, ftype: str, base_url: str) -> Any:
     raise ValueError(f"unknown type {ftype}")  # pragma: no cover - validated earlier
 
 
-def parse_price(value: Any) -> float:
-    """Parse prices like ``£51.77``, ``$1,299.00``, ``1.299,00 €`` or ``12,5``.
+# What some countries put between thousands: "1 299,50 €", "1'299.00 CHF".
+_GAPS = " \u00a0\u2009\u202f'\u2019"
+_NUMBER = re.compile(
+    rf"\d{{1,3}}(?:[{_GAPS}]\d{{3}})+(?!\d)(?:[.,]\d{{1,2}}(?!\d))?"  # with gaps
+    r"|\d(?:[\d.,]*\d)?"  # without
+)
 
-    When both separators appear the last one is the decimal point. A lone
-    comma is treated as decimal only when followed by one or two digits.
+
+def parse_price(value: Any) -> float:
+    """Parse prices like ``£51.77``, ``$1,299.00``, ``1.299,00 €``, ``1 299,50 €`` or ``12,5``.
+
+    When both separators appear the last one is the decimal point. A lone one is too, unless three
+    digits follow it: ``1,299`` and ``1.299`` are both one thousand two hundred and ninety-nine,
+    since shops write that far more often than a price to a tenth of a cent. ``0.125`` stays below
+    one.
     """
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return float(value)
-    match = re.search(r"-?\d(?:[\d.,]*\d)?", str(value))
+    return float(_first_number(str(value)))
+
+
+def _first_number(text: str) -> str:
+    """The first number in ``text``, with a point for decimals and nothing between thousands."""
+    match = _NUMBER.search(text)
     if not match:
-        raise ValueError(f"no number in {value!r}")
-    text = match.group(0)
-    if "," in text and "." in text:
-        if text.rfind(",") > text.rfind("."):
-            text = text.replace(".", "").replace(",", ".")
-        else:
-            text = text.replace(",", "")
-    elif "," in text:
-        whole, _, frac = text.rpartition(",")
-        if len(frac) in (1, 2) and text.count(",") == 1:
-            text = f"{whole}.{frac}"
-        else:
-            text = text.replace(",", "")
-    elif text.count(".") > 1:
-        whole, _, frac = text.rpartition(".")
-        text = whole.replace(".", "") + ("." + frac if len(frac) != 3 else frac)
-    return float(text)
+        raise ValueError(f"no number in {text!r}")
+    before = text[: match.start()]
+    sign = "-" if re.search(r"(?<!\w)[-\u2212]$", before) else ""
+    number = re.sub(f"[{_GAPS}]", "", match[0])
+    marks = re.findall(r"[.,]", number)
+    if not marks:
+        return sign + number
+    whole, last, end = number.rpartition(marks[-1])
+    if len(set(marks)) == 2:
+        thousands = marks.count(last) > 1
+    else:
+        thousands = (len(end) == 3 and whole != "0") or (len(marks) > 1 and last == ",")
+    digits = re.sub(r"[.,]", "", whole)
+    return sign + (digits + end if thousands else f"{digits}.{end}")

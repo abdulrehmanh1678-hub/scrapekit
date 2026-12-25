@@ -151,12 +151,15 @@ us") gives the default instead of crashing the run.
 | `type` | Input | Output |
 | --- | --- | --- |
 | `text` | `"  Hello\n world "` | `"Hello world"` |
-| `int` | `"1,024 results"` | `1024` |
+| `int` | `"1,024 results"`, `"4.5 stars"`, `"Page 2 of 10"` | `1024`, `4`, `2` |
 | `float` | `"3.25"` | `3.25` |
-| `price` | `"£1,299.50"`, `"1.299,50 €"`, `"USD 19.99 incl. VAT"` | `1299.5`, `1299.5`, `19.99` |
+| `price` | `"£1,299.50"`, `"1.299,50 €"`, `"1 299,50 €"`, `"Rp 15.000"`, `"USD 19.99 incl. VAT"` | `1299.5`, `1299.5`, `1299.5`, `15000`, `19.99` |
 | `url` | `"../page-2.html"` | absolute URL |
 | `bool` | `"yes"`, `"In stock"` / `"no"`, `"0"`, missing | `true` / `false` |
 | `html` | element | inner HTML |
+
+A price with one separator and three digits after it is read as thousands, so `"1.299 €"` is
+1299. If a site gives prices to a tenth of a cent, use `float`.
 
 ## CLI
 
