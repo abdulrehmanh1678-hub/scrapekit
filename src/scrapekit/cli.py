@@ -148,7 +148,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             replace=args.replace,
             raw_csv=args.raw_csv,
         )
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_CONFIG
 
@@ -174,7 +174,13 @@ def cmd_run(args: argparse.Namespace) -> int:
             print(f"error: {problem}", file=sys.stderr)
         print(f"scrapekit: nothing scraped, {args.output} is as it was", file=sys.stderr)
         return EXIT_RUN_FAILED
-    exporter.close()
+    try:
+        exporter.close()
+    except OSError as exc:
+        # Windows doesn't let anyone replace a file that is open in Excel.
+        print(f"error: {exc}", file=sys.stderr)
+        print(f"scrapekit: the items are in {args.output}.partial", file=sys.stderr)
+        return EXIT_RUN_FAILED
     summary = ", ".join(f"{k}={v}" for k, v in stats.as_dict().items())
     where = "stdout" if args.output == "-" else args.output
     print(f"scrapekit: {exporter.count} items -> {where} ({summary})", file=sys.stderr)

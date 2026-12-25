@@ -44,7 +44,7 @@ what you collect is a one-line edit, and a non-programmer can read the job.
   or SQLite. SQLite runs *append*, so a scheduled job builds a history.
 - **Validated up front.** A typo in a config fails in milliseconds with a
   message that names the key, before a single request is sent.
-- **Tested offline.** 168 tests run against local HTML fixtures; nothing in the
+- **Tested offline.** 261 tests run against local HTML fixtures; nothing in the
   test suite touches the internet.
 
 ## Install
@@ -225,11 +225,14 @@ practising scraping.
 
 scrapekit is built to be a good guest:
 
-- `robots.txt` is obeyed by default. If it can't be read because of a network
+- `robots.txt` is obeyed by default, by the rules of RFC 9309: `*` and `$` in paths, the longest
+  rule wins, and `Crawl-delay` may have a fraction. Every step of a redirect counts as an address
+  of its own. If it can't be read because of a network
   error or a server error, the site is treated as off-limits rather than fair game.
 - One request at a time per host, with at least `delay` seconds between them
   (or the site's `Crawl-delay`, if longer).
-- Retries back off exponentially and respect `Retry-After`.
+- Retries back off exponentially and respect `Retry-After`. A site that asks for more than two
+  minutes isn't asked again before they are over.
 - The default User-Agent says what the tool is and links here. Put your own
   contact details in `user_agent` for long-running jobs.
 
@@ -243,7 +246,7 @@ sites you own or have permission to crawl.
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
-pytest --cov            # 168 tests, all offline
+pytest --cov            # 261 tests, all offline
 ruff check . && ruff format --check .
 ```
 
@@ -257,7 +260,8 @@ check the full round trip.
 ```text
 src/scrapekit/
   config.py     YAML loading and validation
-  fetcher.py    robots.txt, rate limiting, retries, file:// support
+  fetcher.py    rate limiting, redirects, retries, file:// support
+  robots.py     what robots.txt allows
   extract.py    CSS selection and the value pipeline
   scraper.py    pagination, detail pages, dedupe, stats
   exporters.py  CSV / JSON / JSON Lines / SQLite writers

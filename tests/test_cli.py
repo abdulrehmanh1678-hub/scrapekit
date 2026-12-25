@@ -124,6 +124,15 @@ def test_run_fails_when_nothing_scraped(offline, tmp_path, capsys):
     assert "out.csv is as it was" in says
 
 
+def test_a_file_that_cannot_be_replaced(offline, tmp_path, capsys):
+    out = tmp_path / "books.csv"
+    out.mkdir()  # stands in for a file that is open in Excel
+    code = main(["run", str(EXAMPLES / "books.yaml"), "-o", str(out), "-q"])
+    assert code == EXIT_RUN_FAILED
+    assert "books.csv.partial" in capsys.readouterr().err
+    assert (tmp_path / "books.csv.partial").stat().st_size > 100
+
+
 def test_what_came_in_before_ctrl_c_is_kept(offline, tmp_path, capsys, monkeypatch):
     def run(self):
         yield {"title": "one"}
